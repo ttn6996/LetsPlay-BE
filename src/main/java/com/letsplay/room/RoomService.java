@@ -134,7 +134,6 @@ public class RoomService {
     public RoomResponse addProposal(String roomId,String token,RoomRequests.CreateProposal request) {
         RoomAccess access=authorize(roomId,token);
         ensureRoomOpen(access.room());
-        if(!java.util.Set.of("COLLECTING","VOTING").contains(access.room().getPhase())) throw new ResponseStatusException(HttpStatus.CONFLICT,"Phòng hiện không nhận đề xuất mới.");
         RoomProposal proposal=proposals.save(new RoomProposal(UUID.randomUUID().toString(),roomId,access.member().getId(),request.title().trim(),clean(request.description()),request.scheduledTime(),clean(request.location()),request.estimatedCostPerPerson(),request.latitude(),request.longitude()));
         changed(access.room());
         String title=proposal.getTitle();
@@ -203,9 +202,6 @@ public class RoomService {
         }
         RoomAccess access = authorize(roomId, token);
         ensureRoomOpen(access.room());
-        if (!"VOTING".equals(access.room().getPhase())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Phòng chưa ở giai đoạn bình chọn.");
-        }
         RoomProposal proposal = proposals.findById(proposalId).filter(p -> p.getRoomId().equals(roomId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đề xuất."));
 
@@ -361,9 +357,11 @@ public class RoomService {
     public RoomResponse updateProposal(String roomId,String proposalId,String token,RoomRequests.CreateProposal request){
         RoomAccess access=authorize(roomId,token); Room room=access.room();ensureRoomOpen(room);
         RoomProposal proposal=proposalInRoom(roomId,proposalId);
-        ensureProposalEditable(room);
+        ensureProposalEditable(room, proposal);
         ensureCanManageProposal(access.member(),proposal);
         proposal.update(request.title().trim(),clean(request.description()),request.scheduledTime(),clean(request.location()),request.estimatedCostPerPerson(),request.latitude(),request.longitude());
+        // PC-03 & CP-07: Sửa nội dung vô hiệu hóa phiếu riêng ý để bình chọn lại
+        votes.deleteAllByProposalId(proposalId);
         changed(room);return response(room,access.member(),null);
     }
 
@@ -371,16 +369,25 @@ public class RoomService {
     public RoomResponse deleteProposal(String roomId,String proposalId,String token){
         RoomAccess access=authorize(roomId,token); Room room=access.room();ensureRoomOpen(room);
         RoomProposal proposal=proposalInRoom(roomId,proposalId);
-        ensureProposalEditable(room);ensureCanManageProposal(access.member(),proposal);
+        ensureProposalEditable(room, proposal);ensureCanManageProposal(access.member(),proposal);
         votes.deleteAllByProposalId(proposalId);proposals.delete(proposal);
         if(proposalId.equals(room.getSelectedProposalId()))room.changePhase(room.getPhase(),null);
         changed(room);return response(room,access.member(),null);
     }
 
     @Transactional
-    public RoomResponse setProposalCompleted(String roomId,String proposalId,String token,boolean completed){
+    public RoomResponse setProposalCompleted(String roomId,String proposalId,String token,ProposalCompletionRequest request){
         RoomAccess access=authorize(roomId,token);ensureRoomOpen(access.room()); RoomProposal proposal=proposalInRoom(roomId,proposalId);
-        proposal.setCompleted(completed); changed(access.room());
+        if (request.skipped() != null) {
+            if (!"HOST".equals(access.member().getRole())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chỉ chủ phòng mới có quyền bỏ qua hoặc phục hồi chặng.");
+            }
+            proposal.setSkipped(request.skipped());
+        }
+        if (request.completed() != null) {
+            proposal.setCompleted(request.completed());
+        }
+        changed(access.room());
         return response(access.room(),access.member(),null);
     }
 
@@ -406,7 +413,14 @@ public class RoomService {
     }
 
     private RoomProposal proposalInRoom(String roomId,String proposalId){return proposals.findById(proposalId).filter(p->p.getRoomId().equals(roomId)).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy đề xuất."));}
-    private static void ensureProposalEditable(Room room){if("FINALIZED".equals(room.getPhase()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Không thể sửa đề xuất sau khi đã chốt lịch.");}
+    private static void ensureProposalEditable(Room room, RoomProposal proposal){
+        if (room.getSelectedProposalIds() != null && !room.getSelectedProposalIds().isBlank()) {
+            java.util.List<String> selected = java.util.Arrays.asList(room.getSelectedProposalIds().split(","));
+            if (selected.contains(proposal.getId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể sửa hoặc xóa đề xuất đã thuộc lịch trình chốt. Vui lòng tạo đề xuất thay thế.");
+            }
+        }
+    }
     private static void ensureCanManageProposal(Membership member,RoomProposal proposal){if(!"HOST".equals(member.getRole())&&!member.getId().equals(proposal.getCreatedByMembershipId()))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Chỉ người tạo đề xuất hoặc chủ phòng mới được chỉnh sửa.");}
     private void afterCommit(Runnable callback){if(TransactionSynchronizationManager.isSynchronizationActive())TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){@Override public void afterCommit(){callback.run();}});else callback.run();}
     public record MyRoomSummary(String roomId,String name,String inviteCode,String phase,String viewerRole,int memberCount,long revision,java.time.Instant updatedAt){}
@@ -448,7 +462,7 @@ public class RoomService {
             var proposalDiscussion=commentsByProposal.getOrDefault(p.getId(),java.util.List.of()).stream().map(c->new RoomResponse.Comment(c.getId(),c.getMembershipId().equals(member.getId())?"Bạn":"Ẩn danh",c.getContent(),c.getCreatedAt(),c.getMembershipId().equals(member.getId()))).toList();
             long bordaScore = proposalVotes.stream().mapToLong(RoomVote::getVoteValue).sum();
             Integer myVoteValue = proposalVotes.stream().filter(v -> v.getMembershipId().equals(member.getId())).map(RoomVote::getVoteValue).findFirst().orElse(null);
-            return new RoomResponse.Proposal(p.getId(),member.getId().equals(p.getCreatedByMembershipId()),p.getTitle(),p.getDescription(),p.getScheduledTime(),p.getCreatedAt(),proposalVotes.size(),voters,myVoteValue!=null,p.isCompleted(),proposalDiscussion,p.getLocation(),p.getEstimatedCostPerPerson(),p.getLatitude(),p.getLongitude(),bordaScore,myVoteValue);
+            return new RoomResponse.Proposal(p.getId(),member.getId().equals(p.getCreatedByMembershipId()),p.getTitle(),p.getDescription(),p.getScheduledTime(),p.getCreatedAt(),proposalVotes.size(),voters,myVoteValue!=null,p.isCompleted(),proposalDiscussion,p.getLocation(),p.getEstimatedCostPerPerson(),p.getLatitude(),p.getLongitude(),bordaScore,myVoteValue,p.isSkipped());
         }).toList();
         var onlineIds=realtime.onlineMembershipIds(room.getId());
         var allMembers=memberships.findAllByRoomIdOrderByCreatedAtAsc(room.getId());

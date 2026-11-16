@@ -189,10 +189,10 @@ public class RoomController {
     }
 
     @PutMapping("/{roomId}/proposals/{proposalId}/completion")
-    @Operation(summary="Đánh dấu đề xuất đã thực hiện",description="Thành viên có thể cập nhật trạng thái đã thực hiện của phương án trong phòng.", tags={"02. Đề xuất · Góp ý & bình chọn"})
+    @Operation(summary="Đánh dấu đề xuất đã thực hiện hoặc bỏ qua",description="Thành viên có thể cập nhật trạng thái đã thực hiện (completed); chỉ chủ phòng mới được phép bỏ qua (skipped) chặng.", tags={"02. Đề xuất · Góp ý & bình chọn"})
     @SecurityRequirement(name="GuestSession")
     public RoomResponse setProposalCompleted(@PathVariable String roomId,@PathVariable String proposalId,@Valid @RequestBody ProposalCompletionRequest request,@RequestHeader(value="Authorization",required=false) String authorization){
-        return service.setProposalCompleted(roomId,proposalId,bearer(authorization),request.completed());
+        return service.setProposalCompleted(roomId,proposalId,bearer(authorization),request);
     }
 
     @DeleteMapping("/{roomId}/members/{membershipId}")

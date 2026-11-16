@@ -85,6 +85,10 @@ public class RoomFeatureService {
     public Map<String,Object> saveExpense(String roomId,String expenseId,String token,RoomFeatureRequests.Expense req) {
         RoomAccess a=rooms.authorize(roomId,token); validateAllocations(roomId,req.totalAmount(),req.payers(),true,expenseId); validateAllocations(roomId,req.totalAmount(),req.shares(),false,expenseId);
         boolean create=expenseId==null; String id=create?UUID.randomUUID().toString():expenseId;
+        if(!create) {
+            Integer paidCount = db.queryForObject("SELECT COUNT(*) FROM room_expense_settlements WHERE room_id=? AND status='PAID'", Integer.class, roomId);
+            if(paidCount != null && paidCount > 0) throw new ResponseStatusException(HttpStatus.CONFLICT,"Không thể sửa khoản chi trực tiếp khi phòng đã có giao dịch quyết toán được xác nhận thanh toán.");
+        }
         String before=create?"":expenseSnapshot(roomId,id);
         if(create) db.update("INSERT INTO room_expenses(id,room_id,title,total_amount,note,created_by_membership_id,created_by_display_name) VALUES (?,?,?,?,?,?,?)",id,roomId,req.title().trim(),req.totalAmount(),clean(req.note()),a.member().getId(),a.member().getDisplayName());
         else { int count=db.update("UPDATE room_expenses SET title=?,total_amount=?,note=?,updated_at=now() WHERE id=? AND room_id=?",req.title().trim(),req.totalAmount(),clean(req.note()),id,roomId); if(count==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy khoản chi."); }
@@ -99,7 +103,16 @@ public class RoomFeatureService {
     }
 
     @Transactional
-    public void deleteExpense(String roomId,String id,String token) { RoomAccess a=rooms.authorize(roomId,token); String title=db.query("SELECT title FROM room_expenses WHERE id=? AND room_id=?",rs->rs.next()?rs.getString(1):null,id,roomId);if(title==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy khoản chi."); audit(roomId,id,a.member().getId(),"DELETE",title);db.update("DELETE FROM room_expenses WHERE id=? AND room_id=?",id,roomId);rooms.markRoomChanged(a.room()); }
+    public void deleteExpense(String roomId,String id,String token) {
+        RoomAccess a=rooms.authorize(roomId,token);
+        Integer paidCount = db.queryForObject("SELECT COUNT(*) FROM room_expense_settlements WHERE room_id=? AND status='PAID'", Integer.class, roomId);
+        if(paidCount != null && paidCount > 0) throw new ResponseStatusException(HttpStatus.CONFLICT,"Không thể xóa khoản chi trực tiếp khi phòng đã có giao dịch quyết toán được xác nhận thanh toán.");
+        String title=db.query("SELECT title FROM room_expenses WHERE id=? AND room_id=?",rs->rs.next()?rs.getString(1):null,id,roomId);
+        if(title==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy khoản chi.");
+        audit(roomId,id,a.member().getId(),"DELETE",title);
+        db.update("DELETE FROM room_expenses WHERE id=? AND room_id=?",id,roomId);
+        rooms.markRoomChanged(a.room());
+    }
 
     @Transactional(readOnly=true)
     public Map<String,Object> expenses(String roomId,String token) {
@@ -108,8 +121,45 @@ public class RoomFeatureService {
         return Map.of("expenses",list,"audit",audit,"balances",balances(roomId));
     }
 
+    @Transactional(readOnly=true)
+    public Map<String,Object> myExpenses(String roomId, String token) {
+        RoomAccess a = rooms.authorize(roomId, token);
+        String myMemberId = a.member().getId();
+        var allExpenseIds = db.queryForList("SELECT id FROM room_expenses WHERE room_id=? ORDER BY created_at DESC", String.class, roomId);
+        var filteredExpenses = allExpenseIds.stream().map(id -> expense(roomId, id)).filter(exp -> {
+            @SuppressWarnings("unchecked") var payers = (List<Map<String,Object>>) exp.get("payers");
+            @SuppressWarnings("unchecked") var shares = (List<Map<String,Object>>) exp.get("shares");
+            boolean inPayer = payers.stream().anyMatch(p -> myMemberId.equals(p.get("membershipId")));
+            boolean inShare = shares.stream().anyMatch(s -> myMemberId.equals(s.get("membershipId")));
+            return inPayer || inShare;
+        }).toList();
+        var allBalances = balances(roomId);
+        @SuppressWarnings("unchecked") var members = (List<Map<String,Object>>) allBalances.get("members");
+        var myBalance = members.stream().filter(m -> myMemberId.equals(m.get("membershipId"))).findFirst().orElse(Map.of("membershipId", myMemberId, "displayName", a.member().getDisplayName(), "netAmount", 0L));
+        @SuppressWarnings("unchecked") var settlements = (List<Map<String,Object>>) allBalances.get("settlements");
+        var mySettlements = settlements.stream().filter(s -> myMemberId.equals(s.get("fromMembershipId")) || myMemberId.equals(s.get("toMembershipId"))).toList();
+        return Map.of("expenses", filteredExpenses, "myBalance", myBalance, "settlements", mySettlements);
+    }
+
     @Transactional
-    public Map<String,Object> setSettlement(String roomId,String settlementId,String token,String status) { RoomAccess a=rooms.authorize(roomId,token);String state=status.toUpperCase(Locale.ROOT);if(!Set.of("PAID","PENDING").contains(state))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Trạng thái thanh toán không hợp lệ.");int n=db.update("UPDATE room_expense_settlements SET status=?,paid_at=CASE WHEN ?='PAID' THEN now() ELSE NULL END WHERE id=? AND room_id=?",state,state,settlementId,roomId);if(n==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy khoản cần thanh toán.");rooms.markRoomChanged(a.room());return expenses(roomId,token); }
+    public Map<String,Object> setSettlement(String roomId,String settlementId,String token,String status) {
+        RoomAccess a=rooms.authorize(roomId,token);
+        String state=status.toUpperCase(Locale.ROOT);
+        if(!Set.of("PAID","PENDING").contains(state)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Trạng thái thanh toán không hợp lệ.");
+        var settlementList = db.query("SELECT from_membership_id, to_membership_id, status FROM room_expense_settlements WHERE id=? AND room_id=?", (rs, n) -> Map.of("from", rs.getString(1), "to", rs.getString(2), "status", rs.getString(3)), settlementId, roomId);
+        if (settlementList.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy khoản cần thanh toán.");
+        var targetSettlement = settlementList.get(0);
+        String toMembershipId = targetSettlement.get("to");
+        boolean isReceiver = a.member().getId().equals(toMembershipId);
+        boolean isHost = "HOST".equals(a.member().getRole());
+        if ("PAID".equals(state) && !isReceiver && !isHost) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chỉ người nhận tiền hoặc chủ phòng mới có quyền xác nhận đã thanh toán.");
+        }
+        int n=db.update("UPDATE room_expense_settlements SET status=?,paid_at=CASE WHEN ?='PAID' THEN now() ELSE NULL END WHERE id=? AND room_id=?",state,state,settlementId,roomId);
+        if(n==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy khoản cần thanh toán.");
+        rooms.markRoomChanged(a.room());
+        return expenses(roomId,token);
+    }
 
     @Transactional
     public Map<String,Object> createSettlement(String roomId,String token,RoomFeatureRequests.Settlement request) { RoomAccess a=rooms.authorize(roomId,token);db.queryForObject("SELECT id FROM rooms WHERE id=? FOR UPDATE",String.class,roomId);if(request.fromMembershipId().equals(request.toMembershipId()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Người chuyển và người nhận phải khác nhau.");validateFinancialParticipant(roomId,request.fromMembershipId());validateFinancialParticipant(roomId,request.toMembershipId());@SuppressWarnings("unchecked") var suggestions=(List<Map<String,Object>>)balances(roomId).get("suggestedTransfers");long allowed=suggestions.stream().filter(x->request.fromMembershipId().equals(x.get("fromMembershipId"))&&request.toMembershipId().equals(x.get("toMembershipId"))).mapToLong(x->((Number)x.get("amount")).longValue()).findFirst().orElse(0);if(request.amount()>allowed)throw new ResponseStatusException(HttpStatus.CONFLICT,"Số tiền đã vượt khoản đang cần thanh toán; hãy tải lại số dư.");String id=UUID.randomUUID().toString();db.update("INSERT INTO room_expense_settlements(id,room_id,from_membership_id,from_display_name,to_membership_id,to_display_name,amount,status,created_by_membership_id,created_by_display_name,paid_at) VALUES (?,?,?,?,?,?,?,'PAID',?,?,now())",id,roomId,request.fromMembershipId(),participantName(roomId,request.fromMembershipId()),request.toMembershipId(),participantName(roomId,request.toMembershipId()),request.amount(),a.member().getId(),a.member().getDisplayName());audit(roomId,null,a.member().getId(),"SETTLEMENT",participantName(roomId,request.fromMembershipId())+" đã chuyển "+request.amount()+" ₫ cho "+participantName(roomId,request.toMembershipId()));rooms.markRoomChanged(a.room());return expenses(roomId,token); }
@@ -122,7 +172,14 @@ public class RoomFeatureService {
     }
     private Map<String,Object> balances(String roomId) {
         var rows=db.query("SELECT x.membership_id,x.display_name,SUM(x.delta) balance FROM (SELECT p.membership_id,p.display_name,p.amount delta FROM room_expense_payers p JOIN room_expenses e ON e.id=p.expense_id WHERE e.room_id=? UNION ALL SELECT s.membership_id,s.display_name,-s.amount FROM room_expense_shares s JOIN room_expenses e ON e.id=s.expense_id WHERE e.room_id=?) x GROUP BY x.membership_id,x.display_name ORDER BY x.display_name",(rs,n)->new Balance(rs.getString(1),rs.getString(2),rs.getLong(3)),roomId,roomId);
-        Map<String,Long> adjustment=new HashMap<>();db.query("SELECT from_membership_id,to_membership_id,amount FROM room_expense_settlements WHERE room_id=? AND status='PAID'",rs->{while(rs.next()){String from=rs.getString(1),to=rs.getString(2);long amount=rs.getLong(3);adjustment.merge(from,amount,Long::sum);adjustment.merge(to,-amount,Long::sum);}},roomId);
+        Map<String,Long> adjustment=new HashMap<>();
+        db.query("SELECT from_membership_id,to_membership_id,amount FROM room_expense_settlements WHERE room_id=? AND status='PAID'",(rs,rowNum)->{
+            String from=rs.getString(1),to=rs.getString(2);
+            long amount=rs.getLong(3);
+            adjustment.merge(from,amount,Long::sum);
+            adjustment.merge(to,-amount,Long::sum);
+            return null;
+        },roomId);
         rows=rows.stream().map(b->new Balance(b.id(),b.name(),b.balance()+adjustment.getOrDefault(b.id(),0L))).toList();
         List<Balance> creditors=new ArrayList<>(),debtors=new ArrayList<>();for(Balance b:rows)if(b.balance()>0)creditors.add(b);else if(b.balance()<0)debtors.add(new Balance(b.id(),b.name(),-b.balance()));
         List<Map<String,Object>> suggested=new ArrayList<>();int i=0,j=0;while(i<debtors.size()&&j<creditors.size()){Balance d=debtors.get(i),c=creditors.get(j);long amount=Math.min(d.balance(),c.balance());suggested.add(Map.of("fromMembershipId",d.id(),"from",d.name(),"toMembershipId",c.id(),"to",c.name(),"amount",amount));debtors.set(i,new Balance(d.id(),d.name(),d.balance()-amount));creditors.set(j,new Balance(c.id(),c.name(),c.balance()-amount));if(debtors.get(i).balance()==0)i++;if(creditors.get(j).balance()==0)j++;}

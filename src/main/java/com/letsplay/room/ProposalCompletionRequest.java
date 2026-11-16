@@ -1,5 +1,3 @@
 package com.letsplay.room;
 
-import jakarta.validation.constraints.NotNull;
-
-public record ProposalCompletionRequest(@NotNull Boolean completed) {}
+public record ProposalCompletionRequest(Boolean completed, Boolean skipped) {}

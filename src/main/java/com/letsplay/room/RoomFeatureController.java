@@ -29,6 +29,8 @@ public class RoomFeatureController {
     public void readNotifications(@PathVariable String roomId,@RequestHeader(value="Authorization",required=false) String auth){service.markNotificationsRead(roomId,bearer(auth));}
     @GetMapping("/expenses") @Operation(summary="Xem sổ chi tiêu, số dư và lịch sử chỉnh sửa", tags={"05. Chi tiêu · Chia tiền & quyết toán"})
     public Map<String,Object> expenses(@PathVariable String roomId,@RequestHeader(value="Authorization",required=false) String auth){return service.expenses(roomId,bearer(auth));}
+    @GetMapping("/my-expenses") @Operation(summary="Xem sổ chi tiêu cá nhân để đối soát (kể cả thành viên đã rời)", tags={"05. Chi tiêu · Chia tiền & quyết toán"})
+    public Map<String,Object> myExpenses(@PathVariable String roomId,@RequestHeader(value="Authorization",required=false) String auth){return service.myExpenses(roomId,bearer(auth));}
     @PostMapping("/expenses") @Operation(summary="Thêm khoản chi có nhiều người thanh toán", tags={"05. Chi tiêu · Chia tiền & quyết toán"})
     public Map<String,Object> createExpense(@PathVariable String roomId,@RequestHeader(value="Authorization",required=false) String auth,@Valid @RequestBody RoomFeatureRequests.Expense request){return service.saveExpense(roomId,null,bearer(auth),request);}
     @PutMapping("/expenses/{expenseId}") @Operation(summary="Sửa khoản chi và phần chia", tags={"05. Chi tiêu · Chia tiền & quyết toán"})
