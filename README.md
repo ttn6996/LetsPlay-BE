@@ -67,7 +67,7 @@ Poll giờ hẹn lưu tiêu đề tùy chỉnh cùng các mốc giờ (migration
 Thành viên có thể bình luận ẩn danh ở từng khung giờ (`POST /api/rooms/{roomId}/availability/{slotId}/comments`) hoặc đề xuất (`POST /api/rooms/{roomId}/proposals/{proposalId}/comments`). Bình luận được trả kèm chi tiết phòng và đồng bộ qua revision realtime. Migration V12 tạo bảng thảo luận.
 
 ## Kế hoạch nhóm, chi tiêu và phối hợp
-
+test thử tý thôi
 - `PUT /api/rooms/{roomId}/plan`: chủ phòng sửa tên, ngày giờ, địa điểm, ghi chú, tọa độ và hủy/mở lại kế hoạch. Lịch sử thay đổi được lưu; thay đổi phát revision SSE và thông báo trong phòng/Web Push.
 - `PUT /api/rooms/{roomId}/attendance`: mỗi thành viên cập nhật trạng thái tham gia hoặc tình trạng trong ngày đi. `GET /collaboration` trả danh sách công khai cùng trạng thái xe, ưu tiên, thông báo và lịch sử kế hoạch.
 - `POST/PUT/DELETE /api/rooms/{roomId}/expenses`: cả phòng được thêm/sửa/xóa khoản chi. Payers và shares có thể gồm nhiều thành viên; tổng mỗi nhóm phân bổ phải bằng tổng khoản chi. `GET /expenses` trả sổ, số dư, gợi ý chuyển tiền và audit log. `POST /settlements` ghi nhận chuyển tiền đã hoàn tất và điều chỉnh số dư.
