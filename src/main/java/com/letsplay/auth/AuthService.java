@@ -18,18 +18,21 @@ public class AuthService {
     private final MembershipRepository memberships;
     private final RoomRepository rooms;
     private final GoogleIdentityVerifier googleIdentityVerifier;
+    private final UserCodeGenerator userCodes;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
-    public AuthService(AccountRepository accounts, AccountSessionRepository sessions, MembershipRepository memberships, RoomRepository rooms, GoogleIdentityVerifier googleIdentityVerifier) {
+    public AuthService(AccountRepository accounts, AccountSessionRepository sessions, MembershipRepository memberships, RoomRepository rooms, GoogleIdentityVerifier googleIdentityVerifier, UserCodeGenerator userCodes) {
         this.accounts=accounts; this.sessions=sessions; this.memberships=memberships; this.rooms=rooms;
-        this.googleIdentityVerifier=googleIdentityVerifier;
+        this.googleIdentityVerifier=googleIdentityVerifier; this.userCodes=userCodes;
     }
 
     @Transactional
     public AuthResponse register(AuthRequests.Register request) {
         String email=normalize(request.email());
         if (accounts.existsByEmail(email)) throw new ResponseStatusException(HttpStatus.CONFLICT,"Email này đã được đăng ký.");
-        Account account=accounts.save(new Account(UUID.randomUUID().toString(), email, passwords.encode(request.password()), request.displayName().trim()));
+        Account account = new Account(UUID.randomUUID().toString(), email, passwords.encode(request.password()), request.displayName().trim());
+        account.setUserCode(userCodes.generateUnique());
+        account = accounts.save(account);
         return issue(account);
     }
     @Transactional
@@ -55,7 +58,9 @@ public class AuthService {
             }else{
                 String name=identity.name()==null||identity.name().isBlank()?email.substring(0,email.indexOf('@')):identity.name().trim();
                 if(name.length()>60)name=name.substring(0,60);
-                account=accounts.save(new Account(UUID.randomUUID().toString(),email,null,name,identity.subject()));
+                Account created = new Account(UUID.randomUUID().toString(),email,null,name,identity.subject());
+                created.setUserCode(userCodes.generateUnique());
+                account = accounts.save(created);
             }
         }
         return issue(account);
@@ -63,7 +68,7 @@ public class AuthService {
     // Password verification uses a dedicated query projection so the hash never leaves the service.
     private String accountPassword(Account account) { return account.getPasswordHash(); }
     @Transactional(readOnly=true)
-    public Profile me(String token) { Account a=account(token); return new Profile(a.getId(),a.getEmail(),a.getDisplayName()); }
+    public Profile me(String token) { Account a=account(token); return new Profile(a.getId(),a.getEmail(),a.getDisplayName(),a.getUserCode()); }
     @Transactional(readOnly=true)
     public String accountId(String token) { return account(token).getId(); }
     @Transactional(readOnly=true)
@@ -81,11 +86,11 @@ public class AuthService {
     private AuthResponse issue(Account account) {
         byte[] bytes=new byte[32]; random.nextBytes(bytes); String token=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         sessions.save(new AccountSession(UUID.randomUUID().toString(),account.getId(),sha256(token),Instant.now().plus(Duration.ofDays(30))));
-        return new AuthResponse(token,Instant.now().plus(Duration.ofDays(30)),new Profile(account.getId(),account.getEmail(),account.getDisplayName()));
+        return new AuthResponse(token,Instant.now().plus(Duration.ofDays(30)),new Profile(account.getId(),account.getEmail(),account.getDisplayName(),account.getUserCode()));
     }
     private static String normalize(String email){return email.trim().toLowerCase(Locale.ROOT);}
     private static String sha256(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
-    public record Profile(String id,String email,String displayName) {}
+    public record Profile(String id,String email,String displayName,String userCode) {}
     public record AuthResponse(String accessToken,Instant expiresAt,Profile account) {}
     public record SavedRoom(String id,String name,String inviteCode,String phase,String status,LocalDate eventDate,LocalTime eventTime,String region,Instant createdAt,long revision,long memberCount,String role) {}
 }

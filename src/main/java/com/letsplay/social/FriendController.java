@@ -21,15 +21,45 @@ public class FriendController {
         this.service = service;
     }
 
+    @GetMapping("/friends/my-code")
+    @Operation(summary = "Lấy mã kết bạn 6 số của tôi")
+    @SecurityRequirement(name = "GuestSession")
+    public FriendDtos.MyFriendCodeView getMyCode(
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        return service.getMyCode(bearer(authorization));
+    }
+
+    @GetMapping("/friends/lookup")
+    @Operation(summary = "Tra cứu người dùng theo mã 6 số")
+    @SecurityRequirement(name = "GuestSession")
+    public FriendDtos.UserLookupView lookupByUserCode(
+            @RequestParam("userCode") String userCode,
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        return service.lookupByUserCode(bearer(authorization), userCode);
+    }
+
     @PostMapping("/friends/requests")
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "Gửi yêu cầu kết bạn")
+    @Operation(summary = "Gửi yêu cầu kết bạn (theo targetAccountId hoặc userCode 6 số)")
     @SecurityRequirement(name = "GuestSession")
     public FriendDtos.FriendRequestView sendRequest(
             @Valid @RequestBody FriendDtos.FriendRequestCreate req,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        return service.sendRequest(bearer(authorization), req.targetAccountId());
+        return service.sendRequest(bearer(authorization), req);
+    }
+
+    @PostMapping("/friends/requests/by-code")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Gửi yêu cầu kết bạn bằng mã 6 số")
+    @SecurityRequirement(name = "GuestSession")
+    public FriendDtos.FriendRequestView sendRequestByCode(
+            @Valid @RequestBody FriendDtos.FriendRequestByCodeCreate req,
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        return service.sendRequestByCode(bearer(authorization), req.userCode());
     }
 
     @PutMapping("/friends/requests/{requestId}/accept")
@@ -52,6 +82,17 @@ public class FriendController {
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
         service.rejectRequest(bearer(authorization), requestId);
+    }
+
+    @DeleteMapping("/friends/requests/{requestId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Hủy lời mời kết bạn đã gửi")
+    @SecurityRequirement(name = "GuestSession")
+    public void cancelRequest(
+            @PathVariable String requestId,
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        service.cancelRequest(bearer(authorization), requestId);
     }
 
     @GetMapping("/friends")

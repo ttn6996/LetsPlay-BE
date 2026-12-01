@@ -4,6 +4,7 @@ import com.letsplay.auth.Account;
 import com.letsplay.auth.AccountRepository;
 import com.letsplay.auth.AccountSession;
 import com.letsplay.auth.AccountSessionRepository;
+import com.letsplay.auth.UserCodeGenerator;
 import com.letsplay.room.Membership;
 import com.letsplay.room.MembershipRepository;
 import org.springframework.http.HttpStatus;
@@ -25,11 +26,13 @@ public class PhotoAuthService {
     private final AccountRepository accounts;
     private final AccountSessionRepository sessions;
     private final MembershipRepository memberships;
+    private final UserCodeGenerator userCodes;
 
-    public PhotoAuthService(AccountRepository accounts, AccountSessionRepository sessions, MembershipRepository memberships) {
+    public PhotoAuthService(AccountRepository accounts, AccountSessionRepository sessions, MembershipRepository memberships, UserCodeGenerator userCodes) {
         this.accounts = accounts;
         this.sessions = sessions;
         this.memberships = memberships;
+        this.userCodes = userCodes;
     }
 
     @Transactional
@@ -60,9 +63,11 @@ public class PhotoAuthService {
             }
             // Auto-provision guest account
             String guestEmail = "guest-" + member.getId() + "@guest.letsplay";
-            Account guestAccount = accounts.findByEmail(guestEmail).orElseGet(() ->
-                    accounts.save(new Account(UUID.randomUUID().toString(), guestEmail, null, member.getDisplayName()))
-            );
+            Account guestAccount = accounts.findByEmail(guestEmail).orElseGet(() -> {
+                Account created = new Account(UUID.randomUUID().toString(), guestEmail, null, member.getDisplayName());
+                created.setUserCode(userCodes.generateUnique());
+                return accounts.save(created);
+            });
             member.claim(guestAccount.getId());
             memberships.save(member);
             return new UserIdentity(guestAccount.getId(), guestAccount.getDisplayName(), member.getRole());

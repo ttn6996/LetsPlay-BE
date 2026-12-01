@@ -31,12 +31,76 @@ public class FriendService {
         this.authService = authService;
     }
 
+    @Transactional(readOnly = true)
+    public FriendDtos.MyFriendCodeView getMyCode(String token) {
+        UserIdentity me = authService.resolveIdentity(token);
+        Account acc = accounts.findById(me.accountId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài khoản."));
+        return new FriendDtos.MyFriendCodeView(acc.getId(), acc.getUserCode(), acc.getDisplayName());
+    }
+
+    @Transactional(readOnly = true)
+    public FriendDtos.UserLookupView lookupByUserCode(String token, String rawUserCode) {
+        UserIdentity me = authService.resolveIdentity(token);
+        String code = normalizeUserCode(rawUserCode);
+        Account target = accounts.findByUserCode(code)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy người dùng với mã này."));
+
+        String relationshipStatus;
+        if (target.getId().equals(me.accountId())) {
+            relationshipStatus = "SELF";
+        } else if (blocks.isBlockedEitherWay(me.accountId(), target.getId())) {
+            relationshipStatus = "BLOCKED";
+        } else {
+            relationshipStatus = friendships.findBetween(me.accountId(), target.getId())
+                    .map(f -> {
+                        if ("ACCEPTED".equals(f.getStatus())) return "FRIEND";
+                        if ("PENDING".equals(f.getStatus())) {
+                            return f.getRequesterAccountId().equals(me.accountId())
+                                    ? "PENDING_OUTGOING"
+                                    : "PENDING_INCOMING";
+                        }
+                        return "NONE";
+                    })
+                    .orElse("NONE");
+        }
+
+        return new FriendDtos.UserLookupView(
+                target.getId(),
+                target.getUserCode(),
+                target.getDisplayName(),
+                null,
+                relationshipStatus
+        );
+    }
+
+    @Transactional
+    public FriendDtos.FriendRequestView sendRequest(String token, FriendDtos.FriendRequestCreate req) {
+        if (req.targetAccountId() != null && !req.targetAccountId().isBlank()) {
+            return sendRequest(token, req.targetAccountId().trim());
+        }
+        if (req.userCode() != null && !req.userCode().isBlank()) {
+            return sendRequestByCode(token, req.userCode());
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập targetAccountId hoặc userCode.");
+    }
+
+    @Transactional
+    public FriendDtos.FriendRequestView sendRequestByCode(String token, String rawUserCode) {
+        String code = normalizeUserCode(rawUserCode);
+        Account target = accounts.findByUserCode(code)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy người dùng với mã này."));
+        return sendRequest(token, target.getId());
+    }
+
     @Transactional
     public FriendDtos.FriendRequestView sendRequest(String token, String targetAccountId) {
         UserIdentity me = authService.resolveIdentity(token);
         if (me.accountId().equals(targetAccountId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không thể tự kết bạn với chính mình.");
         }
+        Account sender = accounts.findById(me.accountId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài khoản."));
         Account target = accounts.findById(targetAccountId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy người dùng."));
 
@@ -60,12 +124,25 @@ public class FriendService {
         return new FriendDtos.FriendRequestView(
                 friendship.getId(),
                 me.accountId(),
+                sender.getUserCode(),
                 me.displayName(),
                 target.getId(),
+                target.getUserCode(),
                 target.getDisplayName(),
                 friendship.getStatus(),
                 friendship.getCreatedAt()
         );
+    }
+
+    private static String normalizeUserCode(String rawUserCode) {
+        if (rawUserCode == null || rawUserCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập mã người dùng 6 chữ số.");
+        }
+        String code = rawUserCode.trim();
+        if (!code.matches("\\d{6}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã người dùng phải gồm đúng 6 chữ số.");
+        }
+        return code;
     }
 
     @Transactional
@@ -99,6 +176,21 @@ public class FriendService {
         friendships.save(friendship);
     }
 
+    @Transactional
+    public void cancelRequest(String token, String requestId) {
+        UserIdentity me = authService.resolveIdentity(token);
+        Friendship friendship = friendships.findById(requestId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy yêu cầu kết bạn."));
+
+        if (!friendship.getRequesterAccountId().equals(me.accountId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chỉ người gửi mới có quyền hủy yêu cầu kết bạn này.");
+        }
+        if (!"PENDING".equals(friendship.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ có thể hủy yêu cầu đang chờ xác nhận.");
+        }
+        friendships.delete(friendship);
+    }
+
     @Transactional(readOnly = true)
     public List<FriendDtos.FriendView> getFriends(String token) {
         UserIdentity me = authService.resolveIdentity(token);
@@ -114,6 +206,7 @@ public class FriendService {
             accounts.findById(friendId).ifPresent(acc -> res.add(new FriendDtos.FriendView(
                     f.getId(),
                     acc.getId(),
+                    acc.getUserCode(),
                     acc.getEmail(),
                     acc.getDisplayName(),
                     null,
@@ -126,6 +219,8 @@ public class FriendService {
     @Transactional(readOnly = true)
     public Map<String, List<FriendDtos.FriendRequestView>> getRequests(String token) {
         UserIdentity me = authService.resolveIdentity(token);
+        Account self = accounts.findById(me.accountId()).orElse(null);
+        String myUserCode = self != null ? self.getUserCode() : null;
         List<Friendship> incoming = friendships.findAllByAddresseeAccountIdAndStatus(me.accountId(), "PENDING");
         List<Friendship> outgoing = friendships.findAllByRequesterAccountIdAndStatus(me.accountId(), "PENDING");
 
@@ -134,8 +229,10 @@ public class FriendService {
             return new FriendDtos.FriendRequestView(
                     f.getId(),
                     f.getRequesterAccountId(),
+                    sender != null ? sender.getUserCode() : null,
                     sender != null ? sender.getDisplayName() : "Ẩn danh",
                     me.accountId(),
+                    myUserCode,
                     me.displayName(),
                     f.getStatus(),
                     f.getCreatedAt()
@@ -147,8 +244,10 @@ public class FriendService {
             return new FriendDtos.FriendRequestView(
                     f.getId(),
                     me.accountId(),
+                    myUserCode,
                     me.displayName(),
                     f.getAddresseeAccountId(),
+                    receiver != null ? receiver.getUserCode() : null,
                     receiver != null ? receiver.getDisplayName() : "Ẩn danh",
                     f.getStatus(),
                     f.getCreatedAt()
