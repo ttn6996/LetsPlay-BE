@@ -203,6 +203,13 @@ public class RoomController {
         service.kickMember(roomId,membershipId,bearer(authorization));
     }
 
+    @PostMapping("/{roomId}/transfer-host")
+    @Operation(summary="Chuyển quyền chủ phòng",description="Chủ phòng hiện tại chuyển quyền HOST cho một thành viên khác trong phòng.", tags={"01. Phòng · Quản lý & thành viên"})
+    @SecurityRequirement(name="GuestSession")
+    public RoomResponse transferHost(@PathVariable String roomId,@Valid @RequestBody RoomRequests.TransferHost request,@RequestHeader(value="Authorization",required=false) String authorization){
+        return service.transferHost(roomId,request.targetMembershipId(),bearer(authorization));
+    }
+
     @GetMapping("/mine")
     @Operation(summary="Danh sách phòng của tôi",description="Hợp nhất phòng theo tài khoản và các guest token được gửi lên.")
     public java.util.List<RoomService.MyRoomSummary> mine(@RequestHeader(value="Authorization",required=false) String authorization,

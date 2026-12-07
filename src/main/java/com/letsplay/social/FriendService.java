@@ -191,6 +191,18 @@ public class FriendService {
         friendships.delete(friendship);
     }
 
+    @Transactional
+    public void unfriend(String token, String targetAccountId) {
+        UserIdentity me = authService.resolveIdentity(token);
+        if (me.accountId().equals(targetAccountId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không hợp lệ.");
+        }
+        Friendship friendship = friendships.findBetween(me.accountId(), targetAccountId)
+                .filter(f -> "ACCEPTED".equals(f.getStatus()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hai bạn chưa là bạn bè."));
+        friendships.delete(friendship);
+    }
+
     @Transactional(readOnly = true)
     public List<FriendDtos.FriendView> getFriends(String token) {
         UserIdentity me = authService.resolveIdentity(token);

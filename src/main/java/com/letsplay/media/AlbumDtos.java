@@ -48,4 +48,17 @@ public class AlbumDtos {
             long count,
             List<MomentDtos.AuthorRef> recentUsers
     ) {}
+
+    public record ReportPlacementRequest(
+            String reason,
+            String detail
+    ) {}
+
+    public record ReportPlacementResponse(
+            String reportId,
+            String placementId,
+            String reason,
+            String status,
+            Instant createdAt
+    ) {}
 }

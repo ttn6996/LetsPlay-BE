@@ -104,6 +104,17 @@ public class FriendController {
         return service.getFriends(bearer(authorization));
     }
 
+    @DeleteMapping("/friends/{accountId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Hủy kết bạn", description = "Xóa quan hệ bạn bè hiện tại với tài khoản chỉ định.")
+    @SecurityRequirement(name = "GuestSession")
+    public void unfriend(
+            @PathVariable String accountId,
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        service.unfriend(bearer(authorization), accountId);
+    }
+
     @GetMapping("/friends/requests")
     @Operation(summary = "Danh sách yêu cầu kết bạn (đến và đi)")
     @SecurityRequirement(name = "GuestSession")

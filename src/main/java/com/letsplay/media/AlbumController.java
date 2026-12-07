@@ -29,6 +29,28 @@ public class AlbumController {
         return albumService.getOrCreateRoomAlbum(roomId, bearer(authorization));
     }
 
+    @GetMapping("/rooms/{roomId}/photos")
+    @Operation(summary = "Xem danh sách ảnh của nhóm kèo", description = "Lấy thẳng toàn bộ ảnh đang hoạt động trong album của nhóm kèo mà không cần gọi bước lấy albumId trước.")
+    @SecurityRequirement(name = "GuestSession")
+    public List<MomentDtos.PhotoPlacementView> getRoomPhotos(
+            @PathVariable String roomId,
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        return albumService.getRoomPhotos(roomId, bearer(authorization));
+    }
+
+    @PostMapping("/placements/{placementId}/report")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Báo cáo ảnh vi phạm", description = "Gửi báo cáo nội dung không phù hợp cho một ảnh trong album phòng hoặc bảng tin.")
+    @SecurityRequirement(name = "GuestSession")
+    public AlbumDtos.ReportPlacementResponse reportPlacement(
+            @PathVariable String placementId,
+            @RequestBody(required = false) AlbumDtos.ReportPlacementRequest request,
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        return albumService.reportPlacement(placementId, bearer(authorization), request);
+    }
+
     @GetMapping("/albums/{albumId}/photos")
     @Operation(summary = "Danh sách ảnh trong album phòng")
     @SecurityRequirement(name = "GuestSession")

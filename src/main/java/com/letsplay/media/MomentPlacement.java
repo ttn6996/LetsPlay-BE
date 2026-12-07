@@ -27,6 +27,9 @@ public class MomentPlacement {
     @Column(name = "album_id", length = 36)
     private String albumId;
 
+    @Column(name = "audience_mode", length = 32)
+    private String audienceMode; // "ONLY_ME", "SELECTED_FRIENDS", "ALL_FRIENDS", "ALL_FRIENDS_SNAPSHOT", "PUBLIC"
+
     @Column(nullable = false, length = 32)
     private String status = "ACTIVE"; // "ACTIVE" or "REMOVED"
 
@@ -45,10 +48,15 @@ public class MomentPlacement {
     protected MomentPlacement() {}
 
     public static MomentPlacement forPersonal(String momentId) {
+        return forPersonal(momentId, "SELECTED_FRIENDS");
+    }
+
+    public static MomentPlacement forPersonal(String momentId, String audienceMode) {
         MomentPlacement p = new MomentPlacement();
         p.id = UUID.randomUUID().toString();
         p.momentId = momentId;
         p.kind = "PERSONAL";
+        p.audienceMode = audienceMode;
         p.status = "ACTIVE";
         p.createdAt = Instant.now();
         return p;
@@ -71,6 +79,8 @@ public class MomentPlacement {
     public String getKind() { return kind; }
     public String getRoomId() { return roomId; }
     public String getAlbumId() { return albumId; }
+    public String getAudienceMode() { return audienceMode; }
+    public void setAudienceMode(String audienceMode) { this.audienceMode = audienceMode; }
     public String getStatus() { return status; }
     public String getRemovedById() { return removedById; }
     public String getRemovedReason() { return removedReason; }

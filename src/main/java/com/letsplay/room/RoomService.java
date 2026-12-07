@@ -480,6 +480,31 @@ public class RoomService {
         memberships.delete(target);changed(access.room());afterCommit(()->realtime.disconnectMembership(roomId,membershipId));
     }
 
+    @Transactional
+    public RoomResponse transferHost(String roomId, String targetMembershipId, String token) {
+        RoomAccess access = authorize(roomId, token);
+        if (!"HOST".equals(access.member().getRole())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chỉ chủ phòng mới có quyền chuyển quyền chủ phòng.");
+        }
+        if (access.member().getId().equals(targetMembershipId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bạn đang là chủ phòng hiện tại.");
+        }
+        Membership target = memberships.findById(targetMembershipId)
+                .filter(m -> m.getRoomId().equals(roomId))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy thành viên nhận quyền."));
+        access.member().demoteToMember();
+        target.promoteToHost();
+        memberships.save(access.member());
+        memberships.save(target);
+        changed(access.room());
+        return response(access.room(), access.member(), null);
+    }
+
+    @Transactional
+    public RoomResponse joinByInvitation(Room room, String accountId, String displayName) {
+        return issueAccountMembership(room, accountId, displayName, "MEMBER");
+    }
+
     @Transactional(readOnly=true)
     public java.util.List<MyRoomSummary> myRooms(String accountToken,java.util.List<String> guestTokens){
         var found=new java.util.LinkedHashMap<String,Membership>();

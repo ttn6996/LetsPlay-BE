@@ -66,4 +66,5 @@ public class Membership {
     public String getAccountId() { return accountId; }
     public Instant getCreatedAt() { return createdAt; }
     public void promoteToHost() { this.role="HOST"; }
+    public void demoteToMember() { this.role="MEMBER"; }
 }

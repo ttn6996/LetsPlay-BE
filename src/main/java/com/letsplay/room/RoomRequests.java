@@ -46,4 +46,7 @@ public final class RoomRequests {
 
     public record UpdateItinerary(
             java.util.List<String> selectedProposalIds) {}
+
+    public record TransferHost(
+            @NotBlank(message = "Vui lòng chọn thành viên nhận quyền chủ phòng.") String targetMembershipId) {}
 }

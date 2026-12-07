@@ -10,4 +10,5 @@ public interface PersonalGrantRepository extends JpaRepository<PersonalGrant, St
     List<PersonalGrant> findAllByGranteeAccountIdOrderByCreatedAtDesc(String granteeAccountId);
     List<PersonalGrant> findAllByPlacementId(String placementId);
     boolean existsByPlacementIdAndGranteeAccountId(String placementId, String granteeAccountId);
+    void deleteAllByPlacementId(String placementId);
 }

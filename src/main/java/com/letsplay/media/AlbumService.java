@@ -27,6 +27,7 @@ public class AlbumService {
     private final PlacementReactionRepository reactionRepo;
     private final PlacementCommentRepository placementCommentRepo;
     private final AlbumCommentRepository albumCommentRepo;
+    private final PlacementReportRepository reportRepo;
     private final AccountRepository accountRepo;
     private final PhotoAuthService photoAuth;
 
@@ -40,6 +41,7 @@ public class AlbumService {
             PlacementReactionRepository reactionRepo,
             PlacementCommentRepository placementCommentRepo,
             AlbumCommentRepository albumCommentRepo,
+            PlacementReportRepository reportRepo,
             AccountRepository accountRepo,
             PhotoAuthService photoAuth
     ) {
@@ -52,6 +54,7 @@ public class AlbumService {
         this.reactionRepo = reactionRepo;
         this.placementCommentRepo = placementCommentRepo;
         this.albumCommentRepo = albumCommentRepo;
+        this.reportRepo = reportRepo;
         this.accountRepo = accountRepo;
         this.photoAuth = photoAuth;
     }
@@ -63,6 +66,48 @@ public class AlbumService {
 
         RoomAlbum album = albumRepo.findByRoomId(roomId).orElseGet(() -> albumRepo.save(new RoomAlbum(roomId)));
         return toAlbumView(album, room);
+    }
+
+    @Transactional
+    public List<MomentDtos.PhotoPlacementView> getRoomPhotos(String roomId, String token) {
+        Room room = roomRepo.findById(roomId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phòng."));
+        RoomAlbum album = albumRepo.findByRoomId(room.getId()).orElseGet(() -> albumRepo.save(new RoomAlbum(room.getId())));
+        return getAlbumPhotos(album.getId(), token);
+    }
+
+    @Transactional
+    public AlbumDtos.ReportPlacementResponse reportPlacement(
+            String placementId,
+            String token,
+            AlbumDtos.ReportPlacementRequest request
+    ) {
+        UserIdentity user = photoAuth.resolveIdentity(token);
+        MomentPlacement placement = placementRepo.findById(placementId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ảnh."));
+        if (!"ACTIVE".equalsIgnoreCase(placement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Ảnh đã bị gỡ.");
+        }
+        if (reportRepo.existsByPlacementIdAndReporterAccountId(placementId, user.accountId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Bạn đã báo cáo ảnh này trước đó.");
+        }
+        String reason = (request != null && request.reason() != null && !request.reason().isBlank())
+                ? request.reason().trim()
+                : "INAPPROPRIATE";
+        if (reason.length() > 64) reason = reason.substring(0, 64);
+        String detail = (request != null && request.detail() != null && !request.detail().isBlank())
+                ? request.detail().trim()
+                : null;
+        if (detail != null && detail.length() > 1000) detail = detail.substring(0, 1000);
+
+        PlacementReport saved = reportRepo.save(new PlacementReport(placementId, user.accountId(), reason, detail));
+        return new AlbumDtos.ReportPlacementResponse(
+                saved.getId(),
+                saved.getPlacementId(),
+                saved.getReason(),
+                saved.getStatus(),
+                saved.getCreatedAt()
+        );
     }
 
     @Transactional(readOnly = true)
@@ -107,6 +152,7 @@ public class AlbumService {
                     p.getKind(),
                     p.getRoomId(),
                     p.getAlbumId(),
+                    p.getAudienceMode(),
                     asset.getUrl(),
                     asset.getThumbnailUrl(),
                     m.getCaption(),
