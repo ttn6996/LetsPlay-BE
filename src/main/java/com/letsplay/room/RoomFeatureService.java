@@ -189,7 +189,26 @@ public class RoomFeatureService {
     private void validateAllocations(String roomId,long total,List<RoomFeatureRequests.Allocation> items,boolean positive,String expenseId) { if(items.stream().mapToLong(RoomFeatureRequests.Allocation::amount).sum()!=total)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Tổng các phần phải bằng tổng khoản chi.");Set<String> seen=new HashSet<>();for(var item:items){if(positive&&item.amount()==0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Người thanh toán cần có số tiền lớn hơn 0.");if(!seen.add(item.membershipId()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Thành viên bị lặp trong phân bổ.");Integer valid=db.queryForObject("SELECT COUNT(*) FROM room_memberships WHERE id=? AND room_id=?",Integer.class,item.membershipId(),roomId);if((valid==null||valid==0)&&expenseId!=null){Integer existing=db.queryForObject("SELECT (SELECT COUNT(*) FROM room_expense_payers WHERE expense_id=? AND membership_id=?)+(SELECT COUNT(*) FROM room_expense_shares WHERE expense_id=? AND membership_id=?)",Integer.class,expenseId,item.membershipId(),expenseId,item.membershipId());valid=existing;}if(valid==null||valid==0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Có thành viên không thuộc khoản chi hiện tại.");} }
     private void validateMembership(String roomId,String membershipId){Integer valid=db.queryForObject("SELECT COUNT(*) FROM room_memberships WHERE id=? AND room_id=?",Integer.class,membershipId,roomId);if(valid==null||valid==0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Có thành viên không thuộc phòng.");}
     private void validateFinancialParticipant(String roomId,String membershipId){Integer valid=db.queryForObject("SELECT (SELECT COUNT(*) FROM room_memberships WHERE room_id=? AND id=?)+(SELECT COUNT(*) FROM room_expense_payers p JOIN room_expenses e ON e.id=p.expense_id WHERE e.room_id=? AND p.membership_id=?)+(SELECT COUNT(*) FROM room_expense_shares s JOIN room_expenses e ON e.id=s.expense_id WHERE e.room_id=? AND s.membership_id=?)",Integer.class,roomId,membershipId,roomId,membershipId,roomId,membershipId);if(valid==null||valid==0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Người này không tham gia sổ chi tiêu của phòng.");}
-    private void notifyRoom(String roomId,String actor,String type,String title,String body){db.update("INSERT INTO room_notifications(id,room_id,membership_id,notification_type,title,body) SELECT ?,room_id,id,?,?,? FROM room_memberships WHERE room_id=? AND id<>?",UUID.randomUUID().toString(),type,title,body,roomId,actor);}
+    private void notifyRoom(String roomId, String actor, String type, String title, String body) {
+        List<String> recipients = db.queryForList(
+                "SELECT id FROM room_memberships WHERE room_id=? AND id<>?",
+                String.class, roomId, actor
+        );
+        if (recipients.isEmpty()) return;
+        db.batchUpdate(
+                "INSERT INTO room_notifications(id,room_id,membership_id,notification_type,title,body) VALUES (?,?,?,?,?,?)",
+                recipients,
+                recipients.size(),
+                (ps, memberId) -> {
+                    ps.setString(1, UUID.randomUUID().toString());
+                    ps.setString(2, roomId);
+                    ps.setString(3, memberId);
+                    ps.setString(4, type);
+                    ps.setString(5, title);
+                    ps.setString(6, body);
+                }
+        );
+    }
     private void audit(String room,String expense,String actor,String action,String description){String safe=description.length()>1200?description.substring(0,1197)+"…":description;db.update("INSERT INTO room_expense_audit(id,room_id,expense_id,actor_membership_id,actor_display_name,action,description) VALUES (?,?,?,?,?,?,?)",UUID.randomUUID().toString(),room,expense,actor,memberName(room,actor),action,safe);}
     private String expenseSnapshot(String roomId,String expenseId){return db.query("SELECT e.title||' · '||e.total_amount||' ₫ · trả: '||COALESCE((SELECT string_agg(p.display_name||' '||p.amount::text,'; ') FROM room_expense_payers p WHERE p.expense_id=e.id),'chưa nhập')||' · chia: '||COALESCE((SELECT string_agg(s.display_name||' '||s.amount::text,'; ') FROM room_expense_shares s WHERE s.expense_id=e.id),'chưa nhập') FROM room_expenses e WHERE e.id=? AND e.room_id=?",rs->rs.next()?rs.getString(1):null,expenseId,roomId);}
     private static String planSnapshot(Room room){String value=room.getName()+" · "+Objects.toString(room.getEventDate(),"chưa chọn ngày")+" "+Objects.toString(room.getEventTime(),"")+" · "+Objects.toString(room.getRegion(),"chưa chọn địa điểm")+" · "+Objects.toString(room.getPlanNotes(),"");return value.length()>900?value.substring(0,897)+"…":value;}
