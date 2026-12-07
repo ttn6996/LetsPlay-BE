@@ -14,7 +14,11 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -32,6 +36,11 @@ public class MediaService {
 
     @Transactional
     public MediaDtos.MediaAssetResponse upload(MultipartFile file, String token) {
+        return upload(file, token, null, null);
+    }
+
+    @Transactional
+    public MediaDtos.MediaAssetResponse upload(MultipartFile file, String token, String roomId, String category) {
         UserIdentity user = photoAuth.resolveIdentity(token);
 
         if (file == null || file.isEmpty()) {
@@ -67,7 +76,8 @@ public class MediaService {
                 filename = "image_" + UUID.randomUUID() + ".jpg";
             }
 
-            StoredFile stored = storageService.store(bytes, filename, contentType);
+            String folderHint = resolveFolderHint(roomId, category);
+            StoredFile stored = storageService.store(bytes, filename, contentType, folderHint);
 
             MediaAsset asset = new MediaAsset(
                     user.accountId(),
@@ -120,5 +130,24 @@ public class MediaService {
                 asset.getStorageProvider(),
                 asset.getCreatedAt()
         );
+    }
+
+    private static final Set<String> ALLOWED_CATEGORIES = Set.of("moments", "avatars", "chat", "expenses", "memories");
+
+    private static String resolveFolderHint(String roomId, String category) {
+        String month = YearMonth.now(ZoneOffset.UTC).toString();
+        if (roomId != null && !roomId.isBlank()) {
+            String safeRoomId = roomId.trim().replaceAll("[^a-zA-Z0-9_-]", "");
+            if (!safeRoomId.isEmpty()) {
+                return "rooms/" + safeRoomId + "/" + month;
+            }
+        }
+        if (category != null && !category.isBlank()) {
+            String normalized = category.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+            if (ALLOWED_CATEGORIES.contains(normalized)) {
+                return normalized + "/" + month;
+            }
+        }
+        return month;
     }
 }

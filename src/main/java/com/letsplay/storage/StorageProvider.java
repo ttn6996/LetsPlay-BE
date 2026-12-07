@@ -27,6 +27,13 @@ public interface StorageProvider {
     StoredFile upload(byte[] bytes, String fileName, String contentType) throws Exception;
 
     /**
+     * Upload an object to storage with an optional logical folder hint (e.g. "rooms/{roomId}/2026-12").
+     */
+    default StoredFile upload(byte[] bytes, String fileName, String contentType, String folderHint) throws Exception {
+        return upload(bytes, fileName, contentType);
+    }
+
+    /**
      * Optionally delete a file from storage.
      */
     default boolean delete(String fileId) {

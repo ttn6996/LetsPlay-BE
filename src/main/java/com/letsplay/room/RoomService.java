@@ -12,6 +12,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,9 +36,30 @@ public class RoomService {
     private final RoomCommentRepository comments;
     private final JdbcTemplate jdbc;
     private final RoomAlbumRepository roomAlbums;
+    private final QrCodeService qrCodeService;
+    private final String publicWebUrl;
+    private final String deepLinkScheme;
+    private final String apiBaseUrl;
     private final SecureRandom random = new SecureRandom();
 
-    public RoomService(RoomRepository rooms, MembershipRepository memberships, AuthService auth, RoomProposalRepository proposals, RoomVoteRepository votes, RoomRealtimeHub realtime, RoomPushService push, RoomAvailabilitySlotRepository availabilitySlots, RoomAvailabilityVoteRepository availabilityVotes, RoomCommentRepository comments, JdbcTemplate jdbc, RoomAlbumRepository roomAlbums) {
+    public RoomService(
+            RoomRepository rooms,
+            MembershipRepository memberships,
+            AuthService auth,
+            RoomProposalRepository proposals,
+            RoomVoteRepository votes,
+            RoomRealtimeHub realtime,
+            RoomPushService push,
+            RoomAvailabilitySlotRepository availabilitySlots,
+            RoomAvailabilityVoteRepository availabilityVotes,
+            RoomCommentRepository comments,
+            JdbcTemplate jdbc,
+            RoomAlbumRepository roomAlbums,
+            QrCodeService qrCodeService,
+            @Value("${app.public-web-url:https://letsplay-eta.vercel.app}") String publicWebUrl,
+            @Value("${app.deep-link-scheme:letsplay}") String deepLinkScheme,
+            @Value("${app.storage.base-url:http://localhost:8082}") String apiBaseUrl
+    ) {
         this.rooms = rooms;
         this.memberships = memberships;
         this.auth = auth;
@@ -46,6 +68,18 @@ public class RoomService {
         this.comments=comments;
         this.jdbc=jdbc;
         this.roomAlbums=roomAlbums;
+        this.qrCodeService = qrCodeService;
+        this.publicWebUrl = trimTrailingSlash(publicWebUrl, "https://letsplay-eta.vercel.app");
+        this.deepLinkScheme = (deepLinkScheme == null || deepLinkScheme.isBlank()) ? "letsplay" : deepLinkScheme.trim();
+        this.apiBaseUrl = trimTrailingSlash(apiBaseUrl, "http://localhost:8082");
+    }
+
+    private static String trimTrailingSlash(String raw, String fallback) {
+        String val = (raw == null || raw.isBlank()) ? fallback : raw.trim();
+        while (val.endsWith("/")) {
+            val = val.substring(0, val.length() - 1);
+        }
+        return val;
     }
 
     @Transactional
@@ -96,6 +130,51 @@ public class RoomService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Phòng hiện không nhận thành viên mới.");
         }
         return RoomPreview.from(room,memberships.countByRoomId(room.getId()));
+    }
+
+    @Transactional(readOnly = true)
+    public RoomInviteLinkResponse getInviteLink(String roomId, String accessToken) {
+        RoomAccess access = authorize(roomId, accessToken);
+        Room room = access.room();
+        String code = room.getInviteCode();
+        String publicUrl = publicWebUrl + "/?code=" + code;
+        String deepLink = deepLinkScheme + "://join/" + code;
+        String qrImageUrl = apiBaseUrl + "/api/rooms/invite/" + code + "/qr";
+        return new RoomInviteLinkResponse(
+                room.getId(),
+                room.getName(),
+                code,
+                room.getStatus(),
+                "OPEN".equals(room.getStatus()),
+                publicUrl,
+                deepLink,
+                publicUrl,
+                qrImageUrl
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public RoomPublicInvitePreview previewPublicInvite(String rawInviteCode) {
+        String inviteCode = normalizeInviteCode(rawInviteCode);
+        Room room = rooms.findByInviteCode(inviteCode)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Mã tham gia không hợp lệ."));
+        return RoomPublicInvitePreview.from(room, memberships.countByRoomId(room.getId()));
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] generateInviteQrPng(String rawInviteCode, int size) {
+        String inviteCode = normalizeInviteCode(rawInviteCode);
+        Room room = rooms.findByInviteCode(inviteCode)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Mã tham gia không hợp lệ."));
+        String publicUrl = publicWebUrl + "/?code=" + room.getInviteCode();
+        return qrCodeService.generatePng(publicUrl, size);
+    }
+
+    private static String normalizeInviteCode(String rawInviteCode) {
+        if (rawInviteCode == null || rawInviteCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã tham gia không hợp lệ.");
+        }
+        return rawInviteCode.trim().toUpperCase(Locale.ROOT);
     }
 
     @Transactional(readOnly = true)

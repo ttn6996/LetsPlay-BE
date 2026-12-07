@@ -220,6 +220,35 @@ public class RoomController {
         return service.preview(request);
     }
 
+    @GetMapping("/{roomId}/invite-link")
+    @Operation(summary = "Lấy link mời công khai và mã QR của phòng", description = "Trả về publicUrl, deepLink, qrPayload và qrImageUrl để chia sẻ hoặc tạo QR quét vào kèo.")
+    @SecurityRequirement(name = "GuestSession")
+    public RoomInviteLinkResponse getInviteLink(
+            @PathVariable String roomId,
+            @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        return service.getInviteLink(roomId, bearer(authorization));
+    }
+
+    @GetMapping("/invite/{inviteCode}")
+    @Operation(summary = "Xem trước kèo qua link mời công khai / QR", description = "Endpoint public dùng khi mở link hoặc quét mã QR mời vào kèo.")
+    public RoomPublicInvitePreview previewPublicInvite(@PathVariable String inviteCode) {
+        return service.previewPublicInvite(inviteCode);
+    }
+
+    @GetMapping(value = "/invite/{inviteCode}/qr", produces = MediaType.IMAGE_PNG_VALUE)
+    @Operation(summary = "Tải ảnh QR PNG để quét vào kèo", description = "Sinh trực tiếp ảnh QR PNG chứa publicUrl mời vào kèo.")
+    public org.springframework.http.ResponseEntity<byte[]> getInviteQr(
+            @PathVariable String inviteCode,
+            @org.springframework.web.bind.annotation.RequestParam(value = "size", defaultValue = "320") int size
+    ) {
+        byte[] png = service.generateInviteQrPng(inviteCode, size);
+        return org.springframework.http.ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(org.springframework.http.CacheControl.maxAge(java.time.Duration.ofHours(1)).cachePublic())
+                .body(png);
+    }
+
     @GetMapping("/{roomId}")
     @Operation(summary = "Đọc thông tin phòng", description = "Yêu cầu Bearer access token đã cấp khi tạo hoặc tham gia phòng.")
     @SecurityRequirement(name = "GuestSession")

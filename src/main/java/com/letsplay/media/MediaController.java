@@ -21,13 +21,15 @@ public class MediaController {
 
     @PostMapping(value = "/media/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "Tải ảnh lên hệ thống", description = "Lưu trữ ảnh qua chuỗi ưu tiên: Google Drive API -> Cloudinary -> Local backend storage.")
+    @Operation(summary = "Tải ảnh lên hệ thống", description = "Lưu trữ ảnh qua chuỗi ưu tiên: Cloudinary -> Local backend storage (hoặc theo cấu hình STORAGE_PROVIDER_ORDER), phân thư mục tự động theo phòng/nhóm ảnh và tháng.")
     @SecurityRequirement(name = "GuestSession")
     public MediaDtos.MediaAssetResponse uploadMedia(
             @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "roomId", required = false) String roomId,
+            @RequestParam(value = "category", required = false) String category,
             @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
-        return mediaService.upload(file, bearer(authorization));
+        return mediaService.upload(file, bearer(authorization), roomId, category);
     }
 
     @GetMapping("/media-assets/{mediaAssetId}")

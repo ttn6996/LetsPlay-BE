@@ -57,6 +57,13 @@ public class ChainedStorageService {
      * Attempts upload through the prioritized chain: Google Drive -> Cloudinary -> Local fallback.
      */
     public StoredFile store(byte[] bytes, String fileName, String contentType) {
+        return store(bytes, fileName, contentType, null);
+    }
+
+    /**
+     * Attempts upload through the prioritized chain with an optional logical folder hint.
+     */
+    public StoredFile store(byte[] bytes, String fileName, String contentType, String folderHint) {
         List<String> errors = new ArrayList<>();
 
         for (String providerName : preferredOrder) {
@@ -72,7 +79,9 @@ public class ChainedStorageService {
 
             try {
                 log.info("Attempting storage upload with provider: {}", provider.getProviderName());
-                StoredFile stored = provider.upload(bytes, fileName, contentType);
+                StoredFile stored = (folderHint == null || folderHint.isBlank())
+                        ? provider.upload(bytes, fileName, contentType)
+                        : provider.upload(bytes, fileName, contentType, folderHint);
                 if (stored != null) {
                     log.info("Storage succeeded with provider: {}", provider.getProviderName());
                     return stored;
