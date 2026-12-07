@@ -16,10 +16,18 @@ public class OpenApiConfig {
                 .info(new Info()
                         .title("Let's Play API")
                         .version("v1")
-                        .description("API được chia theo nghiệp vụ: tài khoản, phòng, và hệ thống. Trong nhóm phòng, các endpoint được gom tiếp theo quản lý phòng, đề xuất, khung giờ, kế hoạch, chi tiêu, lịch và thông báo."))
+                        .description("API được chia theo nghiệp vụ: tài khoản, phòng & lời mời, ảnh & khoảnh khắc, bạn bè & nhắn tin, và hệ thống."))
                 .components(new Components().addSecuritySchemes("GuestSession",
                         new SecurityScheme().type(SecurityScheme.Type.HTTP)
                                 .scheme("bearer").bearerFormat("Opaque session token")));
+    }
+
+    @Bean
+    GroupedOpenApi allApi() {
+        return GroupedOpenApi.builder()
+                .group("00 - Tất cả API")
+                .pathsToMatch("/api/**")
+                .build();
     }
 
     @Bean
@@ -33,15 +41,48 @@ public class OpenApiConfig {
     @Bean
     GroupedOpenApi roomsApi() {
         return GroupedOpenApi.builder()
-                .group("02 - Phòng")
-                .pathsToMatch("/api/rooms/**")
+                .group("02 - Phòng & Lời mời")
+                .pathsToMatch("/api/rooms/**", "/api/room-invitations/**", "/api/me/room-invitations", "/api/me/notifications/**")
+                .build();
+    }
+
+    @Bean
+    GroupedOpenApi mediaAndMomentsApi() {
+        return GroupedOpenApi.builder()
+                .group("03 - Ảnh, Khoảnh khắc & Album")
+                .pathsToMatch(
+                        "/api/media/**",
+                        "/api/media-assets/**",
+                        "/api/moments/**",
+                        "/api/me/moments",
+                        "/api/photo-feed",
+                        "/api/public/photos",
+                        "/api/albums/**",
+                        "/api/placements/**",
+                        "/api/photo-comments/**",
+                        "/api/album-comments/**"
+                )
+                .build();
+    }
+
+    @Bean
+    GroupedOpenApi socialAndChatApi() {
+        return GroupedOpenApi.builder()
+                .group("04 - Bạn bè & Nhắn tin")
+                .pathsToMatch(
+                        "/api/friends/**",
+                        "/api/users/**",
+                        "/api/conversations/**",
+                        "/api/messages/**",
+                        "/api/me/unread-summary"
+                )
                 .build();
     }
 
     @Bean
     GroupedOpenApi systemApi() {
         return GroupedOpenApi.builder()
-                .group("03 - Hệ thống & Cron")
+                .group("05 - Hệ thống & Cron")
                 .pathsToMatch("/api/system/**")
                 .build();
     }
