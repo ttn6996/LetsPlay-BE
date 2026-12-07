@@ -43,6 +43,7 @@ app:
     vapid-subject: ${PUSH_VAPID_SUBJECT:mailto:admin@letsplay.app}
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
+    allowed-client-ids: ${GOOGLE_ALLOWED_CLIENT_IDS:1098712878681-0uon5esrnq3jne11vcqaeebcmsbhervp.apps.googleusercontent.com,982471785946-qa46gmvmhqmb68ue78a4obsusm10t1at.apps.googleusercontent.com}
   storage:
     order: ${STORAGE_PROVIDER_ORDER:google_drive,cloudinary,local}
     base-url: ${APP_BASE_URL:http://localhost:8082}
